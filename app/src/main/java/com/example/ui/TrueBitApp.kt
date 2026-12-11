@@ -1,18 +1,33 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,19 +42,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Equalizer
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,14 +74,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.DiagnosticsLogsSheet
 import com.example.ui.screens.AlbumMovieOrganizerScreen
 import com.example.ui.screens.DuplicateGroupsScreen
 import com.example.ui.screens.ScannerDashboardScreen
@@ -82,10 +109,29 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
         }
     }
 
+    val context = LocalContext.current
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Foreground service continues gracefully regardless of notification grant */ }
+
+    val requestNotificationPermissionIfNeeded: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
         if (treeUri != null) {
+            requestNotificationPermissionIfNeeded()
             viewModel.onSafFolderPicked(treeUri)
         }
     }
@@ -104,6 +150,22 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
     val inspectorListState = rememberLazyListState()
     val trashListState = rememberLazyListState()
 
+    val activeListState = when (uiState.currentTab) {
+        TrueBitTab.SCANNER -> scannerListState
+        TrueBitTab.ORGANIZER -> organizerListState
+        TrueBitTab.DUPLICATES -> duplicatesListState
+        TrueBitTab.INSPECTOR -> inspectorListState
+        TrueBitTab.TRASH -> trashListState
+    }
+
+    val isScrolled by remember(activeListState) {
+        derivedStateOf {
+            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 12
+        }
+    }
+
+    var showDiagnosticsSheet by remember { mutableStateOf(false) }
+
     TrueBitTheme(isObsidianDark = uiState.isObsidianDarkTheme) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isExpandedScreen = maxWidth >= 640.dp
@@ -112,8 +174,10 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                 contentWindowInsets = WindowInsets.safeDrawing,
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
-                    SimpleTopBar(
+                    ExpressiveTopBar(
                         uiState = uiState,
+                        isScrolled = isScrolled,
+                        onOpenDiagnosticsLogs = { showDiagnosticsSheet = true },
                         onToggleTheme = { viewModel.toggleTheme() }
                     )
                 },
@@ -149,18 +213,29 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        AnimatedVisibility(visible = uiState.statusBannerMessage != null) {
+                        // Smooth sliding status pill notification
+                        AnimatedVisibility(
+                            visible = uiState.statusBannerMessage != null,
+                            enter = slideInVertically(
+                                initialOffsetY = { -it / 2 },
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) + expandVertically() + fadeIn(tween(180)),
+                            exit = slideOutVertically(
+                                targetOffsetY = { -it / 2 },
+                                animationSpec = tween(160)
+                            ) + shrinkVertically() + fadeOut(tween(140))
+                        ) {
                             uiState.statusBannerMessage?.let { message ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(16.dp),
+                                    tonalElevation = 2.dp,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .padding(horizontal = 20.dp, vertical = 6.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -172,7 +247,7 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                                         )
                                         IconButton(
                                             onClick = { viewModel.dismissStatusBanner() },
-                                            modifier = Modifier.size(28.dp)
+                                            modifier = Modifier.size(36.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Close,
@@ -186,10 +261,23 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                             }
                         }
 
+                        // Directional M3 Expressive screen transition
                         AnimatedContent(
                             targetState = uiState.currentTab,
                             transitionSpec = {
-                                fadeIn(animationSpec = spring()) togetherWith fadeOut(animationSpec = spring())
+                                val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                                (fadeIn(animationSpec = tween(220)) +
+                                    slideInHorizontally(
+                                        initialOffsetX = { fullWidth -> (fullWidth * 0.06f * direction).toInt() },
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )) togetherWith (fadeOut(animationSpec = tween(150)) +
+                                    slideOutHorizontally(
+                                        targetOffsetX = { fullWidth -> (-fullWidth * 0.04f * direction).toInt() },
+                                        animationSpec = tween(150)
+                                    ))
                             },
                             label = "truebit_tab_transition",
                             modifier = Modifier.fillMaxSize()
@@ -202,7 +290,16 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                                     onPickSingleAudioFile = {
                                         singleAudioPickerLauncher.launch(arrayOf("audio/*", "*/*"))
                                     },
-                                    onRunScan = { forceFull -> viewModel.runScan(forceFull) },
+                                    onRunScan = { forceFull ->
+                                        requestNotificationPermissionIfNeeded()
+                                        viewModel.runScan(forceFull)
+                                    },
+                                    onResumeScan = {
+                                        requestNotificationPermissionIfNeeded()
+                                        viewModel.resumeInterruptedScan()
+                                    },
+                                    onPauseScan = { viewModel.pauseScan() },
+                                    onDiscardResumableScan = { viewModel.discardResumableSession() },
                                     onToggleDeepSpectral = { viewModel.setDeepSpectralScan(it) },
                                     onNavigateToTab = { viewModel.selectTab(it) },
                                     onInspectTrack = { viewModel.inspectTrack(it) }
@@ -211,11 +308,19 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                                 TrueBitTab.ORGANIZER -> AlbumMovieOrganizerScreen(
                                     uiState = uiState,
                                     listState = organizerListState,
-                                    onSelectCategoryFilter = { viewModel.setCategoryFilter(it) },
-                                    onOrganizeBucket = { bucket, customName ->
-                                        viewModel.organizeBucketIntoFolder(bucket, customName)
+                                    onSelectReleaseType = { viewModel.setAlbumReleaseTypeFilter(it) },
+                                    onSelectQualityTier = { viewModel.setAlbumQualityFilter(it) },
+                                    onSelectEra = { viewModel.setAlbumEraFilter(it) },
+                                    onSelectLanguage = { viewModel.setAlbumLanguageFilter(it) },
+                                    onSelectMood = { viewModel.setAlbumMoodFilter(it) },
+                                    onSelectCompleteness = { viewModel.setAlbumCompletenessFilter(it) },
+                                    onResetSmartFilters = { viewModel.resetAlbumSmartFilters() },
+                                    onEnrichAllAlbums = { viewModel.enrichAllAlbumsMetadata() },
+                                    onEnrichSingleAlbum = { viewModel.enrichSingleAlbum(it) },
+                                    onOrganizeAlbum = { bucket, customPath ->
+                                        viewModel.organizeCategorizedAlbum(bucket, customPath)
                                     },
-                                    onOrganizeAllBuckets = { viewModel.organizeAllBucketsIntoFolders() },
+                                    onOrganizeAllAlbums = { viewModel.organizeAllCategorizedAlbums() },
                                     onCreateCustomFolderAndMove = { folderName, uris ->
                                         viewModel.createCustomFolderAndMoveTracks(folderName, uris)
                                     },
@@ -226,6 +331,14 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                                     uiState = uiState,
                                     listState = duplicatesListState,
                                     onSelectFilter = { viewModel.setDuplicateFilter(it) },
+                                    onSelectSensitivity = { viewModel.setDuplicateSensitivity(it) },
+                                    onSearchQueryChange = { viewModel.setDuplicateSearchQuery(it) },
+                                    onSelectAllDuplicates = { viewModel.selectAllRedundantDuplicates() },
+                                    onSelectFakesAndExactOnly = { viewModel.selectOnlyFakesAndExactDuplicates() },
+                                    onClearSelection = { viewModel.clearDuplicateSelection() },
+                                    onPromoteToMaster = { groupId, uri ->
+                                        viewModel.promoteTrackToMaster(groupId, uri)
+                                    },
                                     onToggleTrackSelection = { uri, selected ->
                                         viewModel.toggleTrackDeletionSelection(uri, selected)
                                     },
@@ -260,58 +373,156 @@ fun TrueBitApp(viewModel: TrueBitViewModel) {
                     }
                 }
             }
+
+            if (showDiagnosticsSheet) {
+                DiagnosticsLogsSheet(
+                    savedLogs = uiState.savedLogs,
+                    folderDisplayPath = uiState.logFolderDisplayPath,
+                    autoCrashLoggingEnabled = uiState.autoCrashLoggingEnabled,
+                    isCollectingLog = uiState.isCollectingLog,
+                    previewedLog = uiState.previewedLog,
+                    onToggleAutoCrashLogging = { viewModel.setAutoCrashLoggingEnabled(it) },
+                    onCollectManualLog = { viewModel.collectManualLog() },
+                    onOpenLogPreview = { viewModel.openLogPreview(it) },
+                    onDismissLogPreview = { viewModel.dismissLogPreview() },
+                    onShareLog = { entry ->
+                        runCatching {
+                            val shareIntent = viewModel.buildShareLogIntent(entry)
+                            context.startActivity(
+                                android.content.Intent.createChooser(shareIntent, "Share TrueBit Log")
+                            )
+                        }
+                    },
+                    onDeleteLog = { viewModel.deleteLogEntry(it) },
+                    onClearAllLogs = { viewModel.clearAllLogs() },
+                    onDismiss = {
+                        viewModel.dismissLogPreview()
+                        showDiagnosticsSheet = false
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun SimpleTopBar(
+private fun ExpressiveTopBar(
     uiState: TrueBitUiState,
+    isScrolled: Boolean,
+    onOpenDiagnosticsLogs: () -> Unit,
     onToggleTheme: () -> Unit
 ) {
-    Column(
+    val barBg by animateColorAsState(
+        targetValue = if (isScrolled) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.background
+        },
+        animationSpec = tween(220),
+        label = "topbar_scroll_bg"
+    )
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .background(barBg)
             .statusBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+            ) {
                 Icon(
                     imageVector = Icons.Filled.GraphicEq,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            AnimatedContent(
+                targetState = uiState.currentTab,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + slideInVertically { it / 3 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically { -it / 3 })
+                },
+                label = "topbar_title"
+            ) { tab ->
                 Text(
-                    text = "TrueBit",
-                    style = MaterialTheme.typography.titleLarge,
+                    text = if (tab == TrueBitTab.SCANNER) "TrueBit" else tab.shortNavLabel(),
+                    style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val hasCrashLogs = uiState.savedLogs.any { it.isCrashLog }
+            val colors = LocalTrueBitColors.current
+
+            BadgedBox(
+                badge = {
+                    if (hasCrashLogs) {
+                        Badge(
+                            containerColor = colors.crimsonVerdict,
+                            modifier = Modifier.size(9.dp)
+                        )
+                    }
+                }
+            ) {
+                IconButton(
+                    onClick = onOpenDiagnosticsLogs,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .testTag("open_diagnostics_logs_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BugReport,
+                        contentDescription = "Diagnostics & Logs",
+                        tint = if (hasCrashLogs) colors.crimsonVerdict else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             IconButton(
                 onClick = onToggleTheme,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .testTag("theme_toggle_button")
             ) {
-                Icon(
-                    imageVector = if (uiState.isObsidianDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                    contentDescription = "Toggle Theme",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
+                AnimatedContent(
+                    targetState = uiState.isObsidianDarkTheme,
+                    transitionSpec = {
+                        (scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(tween(160))) togetherWith
+                            (scaleOut(tween(120)) + fadeOut(tween(120)))
+                    },
+                    label = "theme_icon_anim"
+                ) { isDark ->
+                    Icon(
+                        imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                        contentDescription = "Toggle Theme",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
     }
 }
 
@@ -325,59 +536,57 @@ private fun TrueBitBottomNavBar(
 ) {
     val colors = LocalTrueBitColors.current
 
-    Column {
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 0.dp
-        ) {
-            TrueBitTab.entries.forEach { tab ->
-                val selected = currentTab == tab
-                val badgeCount = when (tab) {
-                    TrueBitTab.ORGANIZER -> unorganizedCount
-                    TrueBitTab.DUPLICATES -> duplicateGroupCount
-                    TrueBitTab.TRASH -> quarantinedCount
-                    else -> 0
-                }
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelectTab(tab) },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (badgeCount > 0) {
-                                    Badge(
-                                        containerColor = if (tab == TrueBitTab.TRASH) colors.amberVerdict else MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ) {
-                                        Text("$badgeCount")
-                                    }
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp
+    ) {
+        TrueBitTab.entries.forEach { tab ->
+            val selected = currentTab == tab
+            val badgeCount = when (tab) {
+                TrueBitTab.ORGANIZER -> unorganizedCount
+                TrueBitTab.DUPLICATES -> duplicateGroupCount
+                TrueBitTab.TRASH -> quarantinedCount
+                else -> 0
+            }
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelectTab(tab) },
+                icon = {
+                    BadgedBox(
+                        badge = {
+                            if (badgeCount > 0) {
+                                Badge(
+                                    containerColor = if (tab == TrueBitTab.TRASH) colors.amberVerdict else MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ) {
+                                    Text("$badgeCount")
                                 }
                             }
-                        ) {
-                            Icon(
-                                imageVector = tab.iconVector(),
-                                contentDescription = tab.label
-                            )
                         }
-                    },
-                    label = {
-                        Text(
-                            text = tab.shortNavLabel(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                    ) {
+                        Icon(
+                            imageVector = tab.iconVector(selected),
+                            contentDescription = tab.label
                         )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier.testTag("nav_tab_${tab.route}")
-                )
-            }
+                    }
+                },
+                label = {
+                    Text(
+                        text = tab.shortNavLabel(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
+                modifier = Modifier.testTag("nav_tab_${tab.route}")
+            )
         }
     }
 }
@@ -391,8 +600,7 @@ private fun TrueBitNavigationRail(
     onSelectTab: (TrueBitTab) -> Unit
 ) {
     NavigationRail(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outline)
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         TrueBitTab.entries.forEach { tab ->
             val selected = currentTab == tab
@@ -419,7 +627,7 @@ private fun TrueBitNavigationRail(
                         }
                     ) {
                         Icon(
-                            imageVector = tab.iconVector(),
+                            imageVector = tab.iconVector(selected),
                             contentDescription = tab.label
                         )
                     }
@@ -433,7 +641,7 @@ private fun TrueBitNavigationRail(
                 colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
@@ -443,22 +651,22 @@ private fun TrueBitNavigationRail(
     }
 }
 
-private fun TrueBitTab.iconVector(): ImageVector {
+private fun TrueBitTab.iconVector(selected: Boolean): ImageVector {
     return when (this) {
-        TrueBitTab.SCANNER -> Icons.Filled.GraphicEq
-        TrueBitTab.ORGANIZER -> Icons.Filled.DriveFileMove
-        TrueBitTab.DUPLICATES -> Icons.Filled.LibraryMusic
-        TrueBitTab.INSPECTOR -> Icons.Filled.Analytics
-        TrueBitTab.TRASH -> Icons.Filled.DeleteSweep
+        TrueBitTab.SCANNER -> if (selected) Icons.Filled.GraphicEq else Icons.Outlined.GraphicEq
+        TrueBitTab.ORGANIZER -> if (selected) Icons.Filled.Album else Icons.Outlined.Album
+        TrueBitTab.DUPLICATES -> if (selected) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic
+        TrueBitTab.INSPECTOR -> if (selected) Icons.Filled.Equalizer else Icons.Outlined.Equalizer
+        TrueBitTab.TRASH -> if (selected) Icons.Filled.DeleteSweep else Icons.Outlined.DeleteSweep
     }
 }
 
 private fun TrueBitTab.shortNavLabel(): String {
     return when (this) {
-        TrueBitTab.SCANNER -> "Scanner"
+        TrueBitTab.SCANNER -> "Library"
         TrueBitTab.ORGANIZER -> "Albums"
         TrueBitTab.DUPLICATES -> "Duplicates"
-        TrueBitTab.INSPECTOR -> "Inspector"
+        TrueBitTab.INSPECTOR -> "Inspect"
         TrueBitTab.TRASH -> "Trash"
     }
 }

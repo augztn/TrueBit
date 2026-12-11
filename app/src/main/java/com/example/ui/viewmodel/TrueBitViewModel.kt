@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -7,21 +8,33 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AudioScannerRepository
+import com.example.diagnostics.SavedLogEntry
+import com.example.diagnostics.TrueBitLogManager
+import com.example.domain.model.AlbumCompletenessFilter
+import com.example.domain.model.AlbumEraFilter
+import com.example.domain.model.AlbumLanguage
+import com.example.domain.model.AlbumMood
+import com.example.domain.model.AlbumReleaseType
+import com.example.domain.model.AlbumSmartFilterState
+import com.example.domain.model.AudioQualityTier
 import com.example.domain.model.AudioTrack
 import com.example.domain.model.AuthenticityVerdict
+import com.example.domain.model.CategorizedAlbumBucket
 import com.example.domain.model.DuplicateFilter
 import com.example.domain.model.DuplicateGroup
 import com.example.domain.model.DuplicateMatchType
-import com.example.domain.model.MediaCategoryBucket
-import com.example.domain.model.MediaCategoryType
+import com.example.domain.model.DuplicateSensitivity
 import com.example.domain.model.ScanProgressState
 import com.example.domain.model.TrashEntry
+import com.example.domain.usecase.AlbumCategorizerUseCase
 import com.example.domain.usecase.DuplicateRankerUseCase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -41,8 +54,7 @@ data class DashboardSummaryMetrics(
     val duplicateGroupCount: Int = 0,
     val selectedDuplicateCount: Int = 0,
     val reclaimableBytes: Long = 0L,
-    val albumBucketCount: Int = 0,
-    val movieBucketCount: Int = 0,
+    val totalAlbumCount: Int = 0,
     val unorganizedTrackCount: Int = 0
 )
 
@@ -50,49 +62,108 @@ data class TrueBitUiState(
     val currentTab: TrueBitTab = TrueBitTab.SCANNER,
     val isObsidianDarkTheme: Boolean = true,
     val isDeepSpectralScan: Boolean = true,
+    val autoCrashLoggingEnabled: Boolean = true,
     val savedFolderUris: Set<String> = emptySet(),
     val scanProgress: ScanProgressState = ScanProgressState(),
     val activeTracks: List<AudioTrack> = emptyList(),
     val allDuplicateGroups: List<DuplicateGroup> = emptyList(),
     val filteredDuplicateGroups: List<DuplicateGroup> = emptyList(),
     val activeFilter: DuplicateFilter = DuplicateFilter.ALL,
-    val activeCategoryFilter: MediaCategoryType = MediaCategoryType.ALL,
-    val categoryBuckets: List<MediaCategoryBucket> = emptyList(),
+    val duplicateSensitivity: DuplicateSensitivity = DuplicateSensitivity.BALANCED,
+    val duplicateSearchQuery: String = "",
+    val allCategorizedAlbums: List<CategorizedAlbumBucket> = emptyList(),
+    val filteredCategorizedAlbums: List<CategorizedAlbumBucket> = emptyList(),
+    val albumSmartFilters: AlbumSmartFilterState = AlbumSmartFilterState(),
+    val isEnrichingMetadata: Boolean = false,
+    val enrichingAlbumLabel: String = "",
     val inspectedTrack: AudioTrack? = null,
     val trashEntries: List<TrashEntry> = emptyList(),
     val metrics: DashboardSummaryMetrics = DashboardSummaryMetrics(),
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val savedLogs: List<SavedLogEntry> = emptyList(),
+    val logFolderDisplayPath: String = "Internal Storage / Documents / truebit",
+    val isCollectingLog: Boolean = false,
+    val previewedLog: Pair<SavedLogEntry, String>? = null
 )
 
 class TrueBitViewModel(
     private val scannerRepository: AudioScannerRepository,
     private val preferencesRepository: ThemePreferencesRepository,
-    private val duplicateRanker: DuplicateRankerUseCase
+    private val duplicateRanker: DuplicateRankerUseCase,
+    private val albumCategorizer: AlbumCategorizerUseCase,
+    private val logManager: TrueBitLogManager
 ) : ViewModel() {
 
     private val _currentTab = MutableStateFlow(TrueBitTab.SCANNER)
     private val _activeFilter = MutableStateFlow(DuplicateFilter.ALL)
-    private val _activeCategoryFilter = MutableStateFlow(MediaCategoryType.ALL)
+    private val _duplicateSensitivity = MutableStateFlow(DuplicateSensitivity.BALANCED)
+    private val _duplicateSearchQuery = MutableStateFlow("")
+    private val _albumSmartFilters = MutableStateFlow(AlbumSmartFilterState())
+    private val _isEnrichingMetadata = MutableStateFlow(false)
+    private val _enrichingAlbumLabel = MutableStateFlow("")
     private val _inspectedTrackUri = MutableStateFlow<String?>(null)
     private val _manualSelectionOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val _manualMasterOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _statusBannerMessage = MutableStateFlow<String?>(null)
+    private val _isCollectingLog = MutableStateFlow(false)
+    private val _previewedLog = MutableStateFlow<Pair<SavedLogEntry, String>?>(null)
 
-    private val navAndFilterFlow = combine(
-        _currentTab,
+    private val diagnosticsFlow = combine(
+        logManager.savedLogsFlow,
+        _isCollectingLog,
+        _previewedLog
+    ) { savedLogs, isCollecting, previewed ->
+        DiagnosticsControlsState(
+            savedLogs = savedLogs,
+            isCollectingLog = isCollecting,
+            previewedLog = previewed
+        )
+    }
+
+    private val duplicateControlsFlow = combine(
         _activeFilter,
-        _activeCategoryFilter,
+        _duplicateSensitivity,
+        _duplicateSearchQuery,
+        _manualSelectionOverrides,
+        _manualMasterOverrides
+    ) { filter, sensitivity, query, selOverrides, masterOverrides ->
+        DuplicateControlsState(
+            filter = filter,
+            sensitivity = sensitivity,
+            searchQuery = query,
+            selectionOverrides = selOverrides,
+            masterOverrides = masterOverrides
+        )
+    }
+
+    private val albumControlsFlow = combine(
+        _albumSmartFilters,
+        _isEnrichingMetadata,
+        _enrichingAlbumLabel,
+        scannerRepository.allAlbumMetadataFlow
+    ) { filters, isEnriching, label, enrichedMap ->
+        AlbumControlsState(
+            smartFilters = filters,
+            isEnriching = isEnriching,
+            enrichingLabel = label,
+            enrichedMap = enrichedMap
+        )
+    }
+
+    private val navAndControlsFlow = combine(
+        _currentTab,
         _inspectedTrackUri,
-        _manualSelectionOverrides
-    ) { tab, filter, catFilter, inspectedUri, overrides ->
-        NavFilterCore(tab, filter, catFilter, inspectedUri, overrides)
-    }.combine(_statusBannerMessage) { core, banner ->
+        _statusBannerMessage,
+        duplicateControlsFlow,
+        combine(albumControlsFlow, diagnosticsFlow) { album, diag -> album to diag }
+    ) { tab, inspectedUri, banner, dupControls, (albumControls, diagControls) ->
         NavFilterBundle(
-            tab = core.tab,
-            filter = core.filter,
-            categoryFilter = core.categoryFilter,
-            inspectedUri = core.inspectedUri,
-            overrides = core.overrides,
-            banner = banner
+            tab = tab,
+            inspectedUri = inspectedUri,
+            banner = banner,
+            dupControls = dupControls,
+            albumControls = albumControls,
+            diagnostics = diagControls
         )
     }
 
@@ -101,34 +172,56 @@ class TrueBitViewModel(
         scannerRepository.scanProgress,
         scannerRepository.allTracksFlow,
         scannerRepository.allTrashEntriesFlow,
-        navAndFilterFlow
+        navAndControlsFlow
     ) { prefs, progress, allTracks, trashEntries, navBundle ->
         val activeTracks = allTracks.filter { !it.isQuarantined }
+        val dup = navBundle.dupControls
         val allGroups = duplicateRanker.buildDuplicateGroups(
             tracks = activeTracks,
-            manualSelectionOverrides = navBundle.overrides
+            manualSelectionOverrides = dup.selectionOverrides,
+            sensitivity = dup.sensitivity,
+            manualMasterOverrides = dup.masterOverrides
         )
 
-        val filteredGroups = when (navBundle.filter) {
+        val filterMatchedGroups = when (dup.filter) {
             DuplicateFilter.ALL -> allGroups
             DuplicateFilter.BIT_DEPTH -> allGroups.filter { it.hasBitDepthDifference }
             DuplicateFilter.FAKE_LOSSLESS -> allGroups.filter { it.hasFakeLossless }
             DuplicateFilter.EXACT_COPIES -> allGroups.filter { it.matchType == DuplicateMatchType.EXACT_SHA256 }
         }
 
-        // Build Album & Movie Category Buckets
-        val allBuckets = buildCategoryBuckets(activeTracks)
-        val filteredBuckets = when (navBundle.categoryFilter) {
-            MediaCategoryType.ALL -> allBuckets
-            MediaCategoryType.ALBUM -> allBuckets.filter { it.categoryType == MediaCategoryType.ALBUM }
-            MediaCategoryType.MOVIE -> allBuckets.filter { it.categoryType == MediaCategoryType.MOVIE }
+        val query = dup.searchQuery.trim().lowercase()
+        val filteredGroups = if (query.isBlank()) {
+            filterMatchedGroups
+        } else {
+            filterMatchedGroups.filter { group ->
+                group.canonicalTitle.lowercase().contains(query) ||
+                    group.canonicalArtist.lowercase().contains(query) ||
+                    group.matchType.label.lowercase().contains(query) ||
+                    group.masterItem.track.codec.label.lowercase().contains(query) ||
+                    group.redundantItems.any {
+                        it.track.codec.label.lowercase().contains(query) ||
+                            it.downgradeReason.lowercase().contains(query)
+                    }
+            }
         }
 
+        // Build Multi-Layered Categorized Albums (Album Artist + Release Type + Quality Tier + Smart Facets)
+        val albumState = navBundle.albumControls
+        val allCategorized = albumCategorizer.buildCategorizedAlbums(
+            tracks = activeTracks,
+            enrichedMap = albumState.enrichedMap
+        )
+        val filteredCategorized = albumCategorizer.applySmartFilters(
+            buckets = allCategorized,
+            filters = albumState.smartFilters
+        )
+
         val trueLosslessCount = activeTracks.count {
-            it.verdict == AuthenticityVerdict.TRUE_LOSSLESS && !it.isZeroPadded
+            it.verdict == AuthenticityVerdict.TRUE_LOSSLESS
         }
         val fakeOrUpsampledCount = activeTracks.count {
-            it.verdict != AuthenticityVerdict.TRUE_LOSSLESS || it.isZeroPadded
+            it.verdict != AuthenticityVerdict.TRUE_LOSSLESS
         }
         val selectedDuplicates = allGroups.sumOf { g ->
             g.redundantItems.count { it.selectedForDeletion }
@@ -143,14 +236,20 @@ class TrueBitViewModel(
             currentTab = navBundle.tab,
             isObsidianDarkTheme = prefs.isObsidianDarkTheme,
             isDeepSpectralScan = prefs.isDeepSpectralScan,
+            autoCrashLoggingEnabled = prefs.autoCrashLoggingEnabled,
             savedFolderUris = prefs.savedFolderUris,
             scanProgress = progress,
             activeTracks = activeTracks,
             allDuplicateGroups = allGroups,
             filteredDuplicateGroups = filteredGroups,
-            activeFilter = navBundle.filter,
-            activeCategoryFilter = navBundle.categoryFilter,
-            categoryBuckets = filteredBuckets,
+            activeFilter = dup.filter,
+            duplicateSensitivity = dup.sensitivity,
+            duplicateSearchQuery = dup.searchQuery,
+            allCategorizedAlbums = allCategorized,
+            filteredCategorizedAlbums = filteredCategorized,
+            albumSmartFilters = albumState.smartFilters,
+            isEnrichingMetadata = albumState.isEnriching,
+            enrichingAlbumLabel = albumState.enrichingLabel,
             inspectedTrack = inspected,
             trashEntries = trashEntries,
             metrics = DashboardSummaryMetrics(
@@ -160,54 +259,65 @@ class TrueBitViewModel(
                 duplicateGroupCount = allGroups.size,
                 selectedDuplicateCount = selectedDuplicates,
                 reclaimableBytes = totalReclaimable,
-                albumBucketCount = allBuckets.count { it.categoryType == MediaCategoryType.ALBUM },
-                movieBucketCount = allBuckets.count { it.categoryType == MediaCategoryType.MOVIE },
-                unorganizedTrackCount = allBuckets.sumOf { it.unorganizedCount }
+                totalAlbumCount = allCategorized.size,
+                unorganizedTrackCount = allCategorized.sumOf { it.unorganizedCount }
             ),
-            statusBannerMessage = navBundle.banner
+            statusBannerMessage = navBundle.banner,
+            savedLogs = navBundle.diagnostics.savedLogs,
+            logFolderDisplayPath = logManager.publicFolderDisplayLabel,
+            isCollectingLog = navBundle.diagnostics.isCollectingLog,
+            previewedLog = navBundle.diagnostics.previewedLog
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = TrueBitUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = TrueBitUiState()
+        )
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = preferencesRepository.userPreferencesFlow.first()
+            logManager.isAutoCrashLoggingEnabled = prefs.autoCrashLoggingEnabled
+
+            val recoveredCrashFile = logManager.syncPendingCrashLogsOnStartup()
+            if (recoveredCrashFile != null) {
+                _statusBannerMessage.value = "Crash log auto-saved to truebit/$recoveredCrashFile"
+            }
+
+            // One-time upgrade refresh when moving to calibrated DSP v2 (fixes 16-bit false positives)
+            if (prefs.dspAnalyzerVersion < ThemePreferencesRepository.CURRENT_DSP_ANALYZER_VERSION) {
+                preferencesRepository.setDspAnalyzerVersion(ThemePreferencesRepository.CURRENT_DSP_ANALYZER_VERSION)
+                val existingTracks = scannerRepository.allTracksFlow.first()
+                if (existingTracks.isNotEmpty()) {
+                    scannerRepository.forceClearCacheAndRescan(
+                        safTreeUris = prefs.savedFolderUris,
+                        deepSpectralScan = prefs.isDeepSpectralScan
+                    )
+                    if (recoveredCrashFile == null) {
+                        _statusBannerMessage.value = "Updated lossless analyzer — re-verifying 16-bit & Hi-Res tracks."
+                    }
+                    return@launch
+                }
+            }
+
+            val restoredMessage = scannerRepository.restoreSessionOnStartup(autoResumeIfAccessible = true)
+            if (recoveredCrashFile == null && restoredMessage != null) {
+                _statusBannerMessage.value = restoredMessage
+                return@launch
+            }
+
             val existing = scannerRepository.allTracksFlow.first()
-            if (existing.isEmpty()) {
-                val prefs = preferencesRepository.userPreferencesFlow.first()
-                scannerRepository.scanDirectories(
+            if (existing.isEmpty() && !scannerRepository.scanProgress.value.hasResumableSession) {
+                scannerRepository.startOrContinueScan(
                     safTreeUris = prefs.savedFolderUris,
                     deepSpectralScan = prefs.isDeepSpectralScan,
-                    includeMasteringLab = true
+                    includeMasteringLab = true,
+                    forceFullReaudit = false
                 )
             }
         }
-    }
-
-    private fun buildCategoryBuckets(tracks: List<AudioTrack>): List<MediaCategoryBucket> {
-        return tracks
-            .groupBy { it.album.ifBlank { "Unsorted Album" }.trim() }
-            .map { (albumName, groupTracks) ->
-                val isMovie = groupTracks.any { it.isMovieSoundtrack }
-                val type = if (isMovie) MediaCategoryType.MOVIE else MediaCategoryType.ALBUM
-                val primaryArtist = groupTracks.firstOrNull()?.artist ?: "Unknown Artist"
-                val targetFolder = groupTracks.firstOrNull()?.sanitizedTargetFolderName ?: albumName
-                MediaCategoryBucket(
-                    bucketId = "${type.name}_$albumName",
-                    name = albumName,
-                    subtitleArtist = primaryArtist,
-                    categoryType = type,
-                    targetFolderName = targetFolder,
-                    tracks = groupTracks.sortedBy { it.title }
-                )
-            }
-            .sortedWith(
-                compareByDescending<MediaCategoryBucket> { it.unorganizedCount > 0 }
-                    .thenBy { it.categoryType.ordinal }
-                    .thenBy { it.name }
-            )
     }
 
     fun selectTab(tab: TrueBitTab) {
@@ -227,12 +337,134 @@ class TrueBitViewModel(
         }
     }
 
+    // Duplicate Finder Controls
     fun setDuplicateFilter(filter: DuplicateFilter) {
         _activeFilter.value = filter
     }
 
-    fun setCategoryFilter(categoryType: MediaCategoryType) {
-        _activeCategoryFilter.value = categoryType
+    fun setDuplicateSensitivity(sensitivity: DuplicateSensitivity) {
+        _duplicateSensitivity.value = sensitivity
+    }
+
+    fun setDuplicateSearchQuery(query: String) {
+        _duplicateSearchQuery.value = query
+    }
+
+    fun promoteTrackToMaster(groupId: String, trackUri: String) {
+        _manualMasterOverrides.update { current -> current + (groupId to trackUri) }
+        _manualSelectionOverrides.update { current -> current - trackUri }
+        _statusBannerMessage.value = "Updated pinned Master copy for this duplicate group."
+    }
+
+    fun selectAllRedundantDuplicates() {
+        val updates = uiState.value.allDuplicateGroups
+            .flatMap { it.redundantItems }
+            .associate { it.track.fileUri to true }
+        _manualSelectionOverrides.value = updates
+    }
+
+    fun selectOnlyFakesAndExactDuplicates() {
+        val updates = uiState.value.allDuplicateGroups.flatMap { group ->
+            val masterHash = group.masterItem.track.fullSha256
+            group.redundantItems.map { item ->
+                val isExact = item.track.fullSha256.isNotBlank() && item.track.fullSha256 == masterHash
+                val isFakeOrPadded = item.track.verdict != AuthenticityVerdict.TRUE_LOSSLESS || item.track.isZeroPadded
+                item.track.fileUri to (isExact || isFakeOrPadded)
+            }
+        }.toMap()
+        _manualSelectionOverrides.value = updates
+    }
+
+    fun clearDuplicateSelection() {
+        val updates = uiState.value.allDuplicateGroups
+            .flatMap { it.redundantItems }
+            .associate { it.track.fileUri to false }
+        _manualSelectionOverrides.value = updates
+    }
+
+    // Multi-Layered Album Smart Filter Controls
+    fun setAlbumReleaseTypeFilter(type: AlbumReleaseType) {
+        _albumSmartFilters.update { it.copy(releaseType = type) }
+    }
+
+    fun setAlbumQualityFilter(tier: AudioQualityTier) {
+        _albumSmartFilters.update { it.copy(qualityTier = tier) }
+    }
+
+    fun setAlbumEraFilter(era: AlbumEraFilter) {
+        _albumSmartFilters.update { it.copy(era = era) }
+    }
+
+    fun setAlbumLanguageFilter(language: AlbumLanguage) {
+        _albumSmartFilters.update { it.copy(language = language) }
+    }
+
+    fun setAlbumMoodFilter(mood: AlbumMood) {
+        _albumSmartFilters.update { it.copy(mood = mood) }
+    }
+
+    fun setAlbumCompletenessFilter(status: AlbumCompletenessFilter) {
+        _albumSmartFilters.update { it.copy(completeness = status) }
+    }
+
+    fun resetAlbumSmartFilters() {
+        _albumSmartFilters.value = AlbumSmartFilterState()
+    }
+
+    // Zero-Key Public Metadata API Lookups (MusicBrainz + iTunes + Deezer)
+    fun enrichSingleAlbum(bucket: CategorizedAlbumBucket) {
+        if (_isEnrichingMetadata.value) return
+        viewModelScope.launch {
+            _isEnrichingMetadata.value = true
+            _enrichingAlbumLabel.value = bucket.title
+            try {
+                val result = scannerRepository.enrichAlbumMetadata(
+                    albumKey = bucket.albumKey,
+                    albumTitle = bucket.title,
+                    albumArtist = bucket.albumArtist,
+                    localTrackCount = bucket.uniqueSongCount
+                )
+                _statusBannerMessage.value = if (result != null) {
+                    "Updated '${bucket.title}' via ${result.sourceApi}."
+                } else {
+                    "No public match found for '${bucket.title}'; kept local tags."
+                }
+            } finally {
+                _isEnrichingMetadata.value = false
+                _enrichingAlbumLabel.value = ""
+            }
+        }
+    }
+
+    fun enrichAllAlbumsMetadata() {
+        if (_isEnrichingMetadata.value) return
+        val targets = uiState.value.allCategorizedAlbums
+        if (targets.isEmpty()) return
+
+        viewModelScope.launch {
+            _isEnrichingMetadata.value = true
+            var updatedCount = 0
+            try {
+                for (bucket in targets) {
+                    _enrichingAlbumLabel.value = bucket.title
+                    val result = scannerRepository.enrichAlbumMetadata(
+                        albumKey = bucket.albumKey,
+                        albumTitle = bucket.title,
+                        albumArtist = bucket.albumArtist,
+                        localTrackCount = bucket.uniqueSongCount
+                    )
+                    if (result != null) updatedCount++
+                }
+                _statusBannerMessage.value = if (updatedCount > 0) {
+                    "Enriched $updatedCount album(s) via MusicBrainz, iTunes & Deezer."
+                } else {
+                    "Could not reach public metadata APIs; local categorization remains active."
+                }
+            } finally {
+                _isEnrichingMetadata.value = false
+                _enrichingAlbumLabel.value = ""
+            }
+        }
     }
 
     fun inspectTrack(track: AudioTrack) {
@@ -240,40 +472,40 @@ class TrueBitViewModel(
         _currentTab.value = TrueBitTab.INSPECTOR
     }
 
-    fun organizeBucketIntoFolder(bucket: MediaCategoryBucket, customFolderName: String? = null) {
+    fun organizeCategorizedAlbum(bucket: CategorizedAlbumBucket, customFolderPath: String? = null) {
         viewModelScope.launch {
-            val folderName = customFolderName?.takeIf { it.isNotBlank() } ?: bucket.targetFolderName
+            val targetPath = customFolderPath?.takeIf { it.isNotBlank() } ?: bucket.targetFolderPath
             val prefs = preferencesRepository.userPreferencesFlow.first()
             val moved = scannerRepository.organizeTracksIntoFolder(
                 tracks = bucket.tracks,
-                targetFolderName = folderName,
+                targetFolderName = targetPath,
                 safTreeUris = prefs.savedFolderUris
             )
             _statusBannerMessage.value = if (moved > 0) {
-                "Created folder '$folderName' and moved $moved song(s)."
+                "Organized $moved song(s) into '$targetPath'."
             } else {
-                "All songs in '${bucket.name}' are already inside '$folderName'."
+                "All songs in '${bucket.title}' are already in '$targetPath'."
             }
         }
     }
 
-    fun organizeAllBucketsIntoFolders() {
+    fun organizeAllCategorizedAlbums() {
         viewModelScope.launch {
             val prefs = preferencesRepository.userPreferencesFlow.first()
-            val buckets = uiState.value.categoryBuckets.filter { !it.isAllOrganized }
+            val buckets = uiState.value.filteredCategorizedAlbums.filter { !it.isAllOrganized }
             if (buckets.isEmpty()) {
-                _statusBannerMessage.value = "All albums and movies are already organized into folders."
+                _statusBannerMessage.value = "All visible albums are already organized into category folders."
                 return@launch
             }
             var totalMoved = 0
             for (bucket in buckets) {
                 totalMoved += scannerRepository.organizeTracksIntoFolder(
                     tracks = bucket.tracks,
-                    targetFolderName = bucket.targetFolderName,
+                    targetFolderName = bucket.targetFolderPath,
                     safTreeUris = prefs.savedFolderUris
                 )
             }
-            _statusBannerMessage.value = "Created ${buckets.size} Album/Movie folder(s) and moved $totalMoved song(s)."
+            _statusBannerMessage.value = "Organized $totalMoved song(s) across ${buckets.size} categorized album folder(s)."
         }
     }
 
@@ -297,12 +529,13 @@ class TrueBitViewModel(
             scannerRepository.persistSafFolderPermission(treeUri)
             preferencesRepository.addSavedFolderUri(treeUri.toString())
             val prefs = preferencesRepository.userPreferencesFlow.first()
-            scannerRepository.scanDirectories(
+            scannerRepository.startOrContinueScan(
                 safTreeUris = prefs.savedFolderUris + treeUri.toString(),
                 deepSpectralScan = prefs.isDeepSpectralScan,
-                includeMasteringLab = true
+                includeMasteringLab = true,
+                forceFullReaudit = false
             )
-            _statusBannerMessage.value = "Scanned folder & updated incremental spectral cache."
+            _statusBannerMessage.value = "Scanning folder with automatic checkpoint saving."
         }
     }
 
@@ -323,15 +556,29 @@ class TrueBitViewModel(
                     safTreeUris = prefs.savedFolderUris,
                     deepSpectralScan = prefs.isDeepSpectralScan
                 )
-                _statusBannerMessage.value = "Re-audited all PCM bit-planes and FFT spectrograms."
+                _statusBannerMessage.value = "Started full PCM bit-plane & FFT re-audit."
             } else {
-                scannerRepository.scanDirectories(
+                scannerRepository.startOrContinueScan(
                     safTreeUris = prefs.savedFolderUris,
                     deepSpectralScan = prefs.isDeepSpectralScan,
-                    includeMasteringLab = true
+                    includeMasteringLab = true,
+                    forceFullReaudit = false
                 )
             }
         }
+    }
+
+    fun resumeInterruptedScan() {
+        scannerRepository.resumeInterruptedScan()
+    }
+
+    fun pauseScan() {
+        scannerRepository.pauseScan()
+    }
+
+    fun discardResumableSession() {
+        scannerRepository.discardResumableSession()
+        _statusBannerMessage.value = "Cleared pending scan queue. All previously scanned tracks are kept."
     }
 
     fun toggleTrackDeletionSelection(fileUri: String, currentlySelected: Boolean) {
@@ -392,6 +639,68 @@ class TrueBitViewModel(
         _statusBannerMessage.value = null
     }
 
+    // Manual & Automatic Diagnostics Logging Controls
+    fun setAutoCrashLoggingEnabled(enabled: Boolean) {
+        logManager.isAutoCrashLoggingEnabled = enabled
+        viewModelScope.launch {
+            preferencesRepository.setAutoCrashLoggingEnabled(enabled)
+        }
+        logManager.logEvent("Diagnostics", "Automatic crash log capture set to $enabled")
+    }
+
+    fun collectManualLog() {
+        if (_isCollectingLog.value) return
+        viewModelScope.launch {
+            _isCollectingLog.value = true
+            try {
+                val state = uiState.value
+                val summary = "tracks=${state.metrics.totalTracks}, " +
+                    "albums=${state.metrics.totalAlbumCount}, " +
+                    "duplicates=${state.metrics.duplicateGroupCount}, " +
+                    "scanStatus=${state.scanProgress.sessionStatus.name}, " +
+                    "processed=${state.scanProgress.processedCount}/${state.scanProgress.totalCount}, " +
+                    "deepScan=${state.isDeepSpectralScan}, " +
+                    "safFolders=${state.savedFolderUris.size}"
+                val entry = logManager.collectManualLog(summary)
+                _statusBannerMessage.value = "Saved log to ${entry.publicDisplayPath}"
+            } finally {
+                _isCollectingLog.value = false
+            }
+        }
+    }
+
+    fun openLogPreview(entry: SavedLogEntry) {
+        viewModelScope.launch {
+            val content = logManager.readLogContent(entry)
+            _previewedLog.value = entry to content
+        }
+    }
+
+    fun dismissLogPreview() {
+        _previewedLog.value = null
+    }
+
+    fun deleteLogEntry(entry: SavedLogEntry) {
+        viewModelScope.launch {
+            if (_previewedLog.value?.first?.fileName == entry.fileName) {
+                _previewedLog.value = null
+            }
+            logManager.deleteLog(entry)
+        }
+    }
+
+    fun clearAllLogs() {
+        viewModelScope.launch {
+            _previewedLog.value = null
+            logManager.clearAllLogs()
+            _statusBannerMessage.value = "Cleared all saved logs from truebit folder."
+        }
+    }
+
+    fun buildShareLogIntent(entry: SavedLogEntry): Intent {
+        return logManager.buildShareLogIntent(entry)
+    }
+
     private fun collectSelectedRedundantTracks(): List<Pair<AudioTrack, String>> {
         return uiState.value.allDuplicateGroups.flatMap { group ->
             group.redundantItems
@@ -400,21 +709,34 @@ class TrueBitViewModel(
         }
     }
 
-    private data class NavFilterCore(
-        val tab: TrueBitTab,
+    private data class DuplicateControlsState(
         val filter: DuplicateFilter,
-        val categoryFilter: MediaCategoryType,
-        val inspectedUri: String?,
-        val overrides: Map<String, Boolean>
+        val sensitivity: DuplicateSensitivity,
+        val searchQuery: String,
+        val selectionOverrides: Map<String, Boolean>,
+        val masterOverrides: Map<String, String>
+    )
+
+    private data class AlbumControlsState(
+        val smartFilters: AlbumSmartFilterState,
+        val isEnriching: Boolean,
+        val enrichingLabel: String,
+        val enrichedMap: Map<String, com.example.domain.model.EnrichedAlbumMetadata>
+    )
+
+    private data class DiagnosticsControlsState(
+        val savedLogs: List<SavedLogEntry>,
+        val isCollectingLog: Boolean,
+        val previewedLog: Pair<SavedLogEntry, String>?
     )
 
     private data class NavFilterBundle(
         val tab: TrueBitTab,
-        val filter: DuplicateFilter,
-        val categoryFilter: MediaCategoryType,
         val inspectedUri: String?,
-        val overrides: Map<String, Boolean>,
-        val banner: String?
+        val banner: String?,
+        val dupControls: DuplicateControlsState,
+        val albumControls: AlbumControlsState,
+        val diagnostics: DiagnosticsControlsState
     )
 
     companion object {
@@ -425,7 +747,9 @@ class TrueBitViewModel(
                     return TrueBitViewModel(
                         scannerRepository = container.audioScannerRepository,
                         preferencesRepository = container.themePreferencesRepository,
-                        duplicateRanker = container.duplicateRankerUseCase
+                        duplicateRanker = container.duplicateRankerUseCase,
+                        albumCategorizer = container.albumCategorizerUseCase,
+                        logManager = container.logManager
                     ) as T
                 }
             }

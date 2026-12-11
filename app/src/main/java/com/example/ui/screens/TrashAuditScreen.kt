@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteForever
@@ -22,9 +24,9 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,9 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.TrashEntry
+import com.example.ui.components.AnimatedEmptyStateBadge
 import com.example.ui.components.formatFileSize
 import com.example.ui.theme.LocalTrueBitColors
 import com.example.ui.viewmodel.TrueBitUiState
@@ -58,96 +62,95 @@ fun TrashAuditScreen(
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier
             .fillMaxSize()
             .testTag("trash_audit_list")
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+        if (uiState.trashEntries.isNotEmpty()) {
+            item(key = "trash_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Trash & History",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
+                        text = "${quarantinedEntries.size} in Trash · ${formatFileSize(quarantinedBytes)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = "${quarantinedEntries.size} file(s) in Trash (${formatFileSize(quarantinedBytes)})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
 
-                if (quarantinedEntries.isNotEmpty()) {
-                    Button(
-                        onClick = onEmptyAllTrash,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.crimsonVerdict,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .height(42.dp)
-                            .testTag("empty_all_trash_button")
-                    ) {
-                        Text("Empty Trash", fontWeight = FontWeight.Bold)
-                    }
-                } else if (deletedAuditHistory.isNotEmpty()) {
-                    TextButton(
-                        onClick = onClearDeletedHistory,
-                        modifier = Modifier.testTag("clear_audit_history_button")
-                    ) {
-                        Text("Clear History", color = colors.textSecondary)
+                    if (quarantinedEntries.isNotEmpty()) {
+                        Button(
+                            onClick = onEmptyAllTrash,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.crimsonVerdict,
+                                contentColor = Color.White
+                            ),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("empty_all_trash_button")
+                        ) {
+                            Text("Empty Trash", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (deletedAuditHistory.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearDeletedHistory,
+                            modifier = Modifier.testTag("clear_audit_history_button")
+                        ) {
+                            Text("Clear History", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
         }
 
         if (uiState.trashEntries.isEmpty()) {
-            item {
+            item(key = "trash_empty") {
                 Surface(
-                    color = colors.cardElevated,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, colors.glassBorder),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(32.dp)
+                        modifier = Modifier.padding(36.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.VerifiedUser,
-                            contentDescription = "Trash Empty",
+                        AnimatedEmptyStateBadge(
+                            icon = Icons.Filled.VerifiedUser,
                             tint = colors.emeraldVerdict,
-                            modifier = Modifier.size(40.dp)
+                            backgroundColor = colors.emeraldVerdictBg,
+                            contentDescription = "Trash Empty"
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "Trash is Empty",
+                            text = "Trash is empty",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Moved duplicate files can be restored or deleted from here.",
+                            text = "Quarantined duplicate files can be restored or purged here.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             }
         } else {
             items(uiState.trashEntries, key = { it.trashId }) { entry ->
-                SimpleTrashCard(
+                ExpressiveTrashCard(
                     entry = entry,
                     onRestore = { onRestoreEntry(entry) },
-                    onPurge = { onPurgeEntryPermanently(entry) }
+                    onPurge = { onPurgeEntryPermanently(entry) },
+                    modifier = Modifier.animateItem(
+                        placementSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                    )
                 )
             }
         }
@@ -155,22 +158,22 @@ fun TrashAuditScreen(
 }
 
 @Composable
-private fun SimpleTrashCard(
+private fun ExpressiveTrashCard(
     entry: TrashEntry,
     onRestore: () -> Unit,
-    onPurge: () -> Unit
+    onPurge: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalTrueBitColors.current
 
     Surface(
-        color = colors.cardElevated,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, colors.glassBorder),
-        modifier = Modifier
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier
             .fillMaxWidth()
             .testTag("trash_entry_${entry.fileName}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -188,28 +191,33 @@ private fun SimpleTrashCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = formatFileSize(entry.fileSize),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = "${entry.comparisonSummary} • ${entry.downgradeReason}",
+                text = "${entry.comparisonSummary} · ${entry.downgradeReason}",
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
             if (!entry.isPermanentlyDeleted) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onRestore,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.glassBorder),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colors.emeraldVerdictBg,
+                            contentColor = colors.emeraldVerdict
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
@@ -218,17 +226,19 @@ private fun SimpleTrashCard(
                         Icon(
                             imageVector = Icons.Filled.RestoreFromTrash,
                             contentDescription = "Restore",
-                            tint = colors.emeraldVerdict,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Restore", color = colors.emeraldVerdict)
+                        Text("Restore", fontWeight = FontWeight.SemiBold)
                     }
 
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onPurge,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.glassBorder),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colors.crimsonVerdictBg,
+                            contentColor = colors.crimsonVerdict
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
@@ -237,19 +247,19 @@ private fun SimpleTrashCard(
                         Icon(
                             imageVector = Icons.Filled.DeleteForever,
                             contentDescription = "Delete",
-                            tint = colors.crimsonVerdict,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Delete", color = colors.crimsonVerdict)
+                        Text("Delete", fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Permanently Deleted",
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.crimsonVerdict
+                    color = colors.crimsonVerdict,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }

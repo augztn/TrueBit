@@ -155,3 +155,98 @@ data class TrashAuditEntity(
     val quarantinedAtMs: Long,
     val isPermanentlyDeleted: Boolean
 )
+
+@Entity(tableName = "album_metadata_cache")
+data class AlbumMetadataEntity(
+    @PrimaryKey val albumKey: String,
+    val canonicalAlbumTitle: String,
+    val albumArtist: String,
+    val releaseTypeName: String,
+    val releaseYear: Int?,
+    val genre: String,
+    val recordLabel: String,
+    val expectedTrackCount: Int?,
+    val coverArtUrl: String?,
+    val averageBpm: Int?,
+    val languageHint: String,
+    val moodTags: String,
+    val sourceApi: String,
+    val updatedAtMs: Long
+) {
+    fun toDomain(): com.example.domain.model.EnrichedAlbumMetadata {
+        return com.example.domain.model.EnrichedAlbumMetadata(
+            albumKey = albumKey,
+            canonicalAlbumTitle = canonicalAlbumTitle,
+            albumArtist = albumArtist,
+            releaseType = runCatching {
+                com.example.domain.model.AlbumReleaseType.valueOf(releaseTypeName)
+            }.getOrDefault(com.example.domain.model.AlbumReleaseType.STUDIO_ALBUM),
+            releaseYear = releaseYear,
+            genre = genre,
+            recordLabel = recordLabel,
+            expectedTrackCount = expectedTrackCount,
+            coverArtUrl = coverArtUrl,
+            averageBpm = averageBpm,
+            languageHint = languageHint,
+            moodTags = moodTags,
+            sourceApi = sourceApi,
+            updatedAtMs = updatedAtMs
+        )
+    }
+
+    companion object {
+        fun fromDomain(meta: com.example.domain.model.EnrichedAlbumMetadata): AlbumMetadataEntity {
+            return AlbumMetadataEntity(
+                albumKey = meta.albumKey,
+                canonicalAlbumTitle = meta.canonicalAlbumTitle,
+                albumArtist = meta.albumArtist,
+                releaseTypeName = meta.releaseType.name,
+                releaseYear = meta.releaseYear,
+                genre = meta.genre,
+                recordLabel = meta.recordLabel,
+                expectedTrackCount = meta.expectedTrackCount,
+                coverArtUrl = meta.coverArtUrl,
+                averageBpm = meta.averageBpm,
+                languageHint = meta.languageHint,
+                moodTags = meta.moodTags,
+                sourceApi = meta.sourceApi,
+                updatedAtMs = meta.updatedAtMs
+            )
+        }
+    }
+}
+
+@Entity(tableName = "scan_sessions")
+data class ScanSessionEntity(
+    @PrimaryKey val sessionId: String = ACTIVE_SESSION_ID,
+    val statusName: String,
+    val safTreeUrisSerialized: String,
+    val folderLabelsSerialized: String,
+    val deepSpectralScan: Boolean,
+    val includeMasteringLab: Boolean,
+    val totalCount: Int,
+    val processedCount: Int,
+    val cacheHitCount: Int,
+    val lastProcessedFileName: String,
+    val interruptionReason: String?,
+    val updatedAtMs: Long
+) {
+    companion object {
+        const val ACTIVE_SESSION_ID = "active_scan_session"
+    }
+}
+
+@Entity(
+    tableName = "pending_scan_items",
+    indices = [Index(value = ["isCompleted"])]
+)
+data class PendingScanItemEntity(
+    @PrimaryKey val fileUri: String,
+    val fileName: String,
+    val folderName: String,
+    val lastModified: Long,
+    val fileSize: Long,
+    val isCompleted: Boolean = false,
+    val orderIndex: Int = 0
+)
+

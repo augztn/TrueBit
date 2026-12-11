@@ -53,12 +53,65 @@ interface TrashAuditDao {
     suspend fun clearDeletedHistory()
 }
 
+@Dao
+interface AlbumMetadataDao {
+    @Query("SELECT * FROM album_metadata_cache")
+    fun observeAllAlbumMetadata(): Flow<List<AlbumMetadataEntity>>
+
+    @Query("SELECT * FROM album_metadata_cache WHERE albumKey = :albumKey LIMIT 1")
+    suspend fun getByAlbumKey(albumKey: String): AlbumMetadataEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAlbumMetadata(entity: AlbumMetadataEntity)
+}
+
+@Dao
+interface ScanSessionDao {
+    @Query("SELECT * FROM scan_sessions WHERE sessionId = :sessionId LIMIT 1")
+    fun observeSession(sessionId: String = ScanSessionEntity.ACTIVE_SESSION_ID): Flow<ScanSessionEntity?>
+
+    @Query("SELECT * FROM scan_sessions WHERE sessionId = :sessionId LIMIT 1")
+    suspend fun getSession(sessionId: String = ScanSessionEntity.ACTIVE_SESSION_ID): ScanSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSession(session: ScanSessionEntity)
+
+    @Query("DELETE FROM scan_sessions WHERE sessionId = :sessionId")
+    suspend fun clearSession(sessionId: String = ScanSessionEntity.ACTIVE_SESSION_ID)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPendingItems(items: List<PendingScanItemEntity>)
+
+    @Query("SELECT * FROM pending_scan_items WHERE isCompleted = 0 ORDER BY orderIndex ASC")
+    suspend fun getIncompletePendingItems(): List<PendingScanItemEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_scan_items")
+    suspend fun getTotalPendingItemCount(): Int
+
+    @Query("SELECT COUNT(*) FROM pending_scan_items WHERE isCompleted = 1")
+    suspend fun getCompletedPendingItemCount(): Int
+
+    @Query("UPDATE pending_scan_items SET isCompleted = 1 WHERE fileUri = :fileUri")
+    suspend fun markItemCompleted(fileUri: String)
+
+    @Query("DELETE FROM pending_scan_items")
+    suspend fun clearPendingItems()
+}
+
 @Database(
-    entities = [CachedTrackEntity::class, TrashAuditEntity::class],
-    version = 1,
+    entities = [
+        CachedTrackEntity::class,
+        TrashAuditEntity::class,
+        AlbumMetadataEntity::class,
+        ScanSessionEntity::class,
+        PendingScanItemEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class TrueBitDatabase : RoomDatabase() {
     abstract fun trackCacheDao(): TrackCacheDao
     abstract fun trashAuditDao(): TrashAuditDao
+    abstract fun albumMetadataDao(): AlbumMetadataDao
+    abstract fun scanSessionDao(): ScanSessionDao
 }

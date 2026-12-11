@@ -3,6 +3,7 @@ package com.example.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -13,22 +14,32 @@ private val Context.dataStore by preferencesDataStore(name = "truebit_preference
 data class UserPreferencesState(
     val isObsidianDarkTheme: Boolean = true,
     val isDeepSpectralScan: Boolean = true,
-    val savedFolderUris: Set<String> = emptySet()
+    val autoCrashLoggingEnabled: Boolean = true,
+    val savedFolderUris: Set<String> = emptySet(),
+    val dspAnalyzerVersion: Int = 1
 )
 
 class ThemePreferencesRepository(private val context: Context) {
 
+    companion object {
+        const val CURRENT_DSP_ANALYZER_VERSION = 3
+    }
+
     private object Keys {
         val OBSIDIAN_DARK_THEME = booleanPreferencesKey("obsidian_dark_theme")
         val DEEP_SPECTRAL_SCAN = booleanPreferencesKey("deep_spectral_scan")
+        val AUTO_CRASH_LOGGING = booleanPreferencesKey("auto_crash_logging")
         val SAVED_FOLDER_URIS = stringSetPreferencesKey("saved_folder_uris")
+        val DSP_ANALYZER_VERSION = intPreferencesKey("dsp_analyzer_version")
     }
 
     val userPreferencesFlow: Flow<UserPreferencesState> = context.dataStore.data.map { prefs ->
         UserPreferencesState(
             isObsidianDarkTheme = prefs[Keys.OBSIDIAN_DARK_THEME] ?: true,
             isDeepSpectralScan = prefs[Keys.DEEP_SPECTRAL_SCAN] ?: true,
-            savedFolderUris = prefs[Keys.SAVED_FOLDER_URIS] ?: emptySet()
+            autoCrashLoggingEnabled = prefs[Keys.AUTO_CRASH_LOGGING] ?: true,
+            savedFolderUris = prefs[Keys.SAVED_FOLDER_URIS] ?: emptySet(),
+            dspAnalyzerVersion = prefs[Keys.DSP_ANALYZER_VERSION] ?: 1
         )
     }
 
@@ -41,6 +52,18 @@ class ThemePreferencesRepository(private val context: Context) {
     suspend fun setDeepSpectralScan(isDeep: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.DEEP_SPECTRAL_SCAN] = isDeep
+        }
+    }
+
+    suspend fun setAutoCrashLoggingEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_CRASH_LOGGING] = enabled
+        }
+    }
+
+    suspend fun setDspAnalyzerVersion(version: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DSP_ANALYZER_VERSION] = version
         }
     }
 

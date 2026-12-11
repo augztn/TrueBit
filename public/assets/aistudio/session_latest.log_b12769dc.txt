@@ -1,0 +1,59 @@
+============================================================
+TRUEBIT AUTOMATIC SESSION LOG
+============================================================
+Timestamp      : 2026-12-09 21:38:07.034 +0530
+App Package    : com.aistudio.truebit.kxmpzq
+App Version    : 1.0 (code 1)
+Android OS     : Android 17 (SDK 37)
+Device         : realme RMX3461 (RE54BFL1)
+Heap Memory    : 12MB used / 384MB max
+Storage Folder : Internal Storage / Documents / truebit
+App Context    : Automatic startup diagnostic log (ensures truebit folder is ready in Internal Storage)
+
+--- TRUEBIT RECENT EVENT TRAIL ---
+21:38:06.131 [CrashHandler] Automatic crash log capture active (folder: truebit)
+21:38:06.138 [App] TrueBit launched (v1.0)
+
+--- ANDROID PROCESS LOGCAT (LAST 120 LINES) ---
+--------- beginning of main
+12-09 21:38:05.327 I/Zygote  ( 7836): Process 7836 created for com.aistudio.truebit.kxmpzq
+12-09 21:38:05.328 I/.truebit.kxmpzq( 7836): Late-enabling -Xcheck:jni
+12-09 21:38:05.361 I/.truebit.kxmpzq( 7836): Using generational CollectorTypeCMC GC.
+12-09 21:38:05.427 D/nativeloader( 7836): Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-09 21:38:06.055 D/nativeloader( 7836): Configuring clns-14 for other apk /data/app/~~_G0AapfXzwU6mb4ZPwCqsw==/com.aistudio.truebit.kxmpzq-lDc9DvdxorIlKuY7nI4p7w==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_G0AapfXzwU6mb4ZPwCqsw==/com.aistudio.truebit.kxmpzq-lDc9DvdxorIlKuY7nI4p7w==/lib/arm64:/data/app/~~_G0AapfXzwU6mb4ZPwCqsw==/com.aistudio.truebit.kxmpzq-lDc9DvdxorIlKuY7nI4p7w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.aistudio.truebit.kxmpzq
+12-09 21:38:06.067 D/GameProps( 7836): No gameprops config in Settings.Secure
+12-09 21:38:06.077 V/GraphicsEnvironment( 7836): Currently set values for:
+12-09 21:38:06.077 V/GraphicsEnvironment( 7836):   angle_gl_driver_selection_pkgs=[]
+12-09 21:38:06.077 V/GraphicsEnvironment( 7836):   angle_gl_driver_selection_values=[]
+12-09 21:38:06.077 V/GraphicsEnvironment( 7836): com.aistudio.truebit.kxmpzq is not listed in per-application setting
+12-09 21:38:06.078 V/GraphicsEnvironment( 7836): No special selections for ANGLE, returning default driver choice
+12-09 21:38:06.080 V/GraphicsEnvironment( 7836): Neither updatable production driver nor prerelease driver is supported.
+12-09 21:38:06.138 I/TrueBit/CrashHandler( 7836): Automatic crash log capture active (folder: truebit)
+12-09 21:38:06.140 I/TrueBit/App( 7836): TrueBit launched (v1.0)
+--------- beginning of system
+12-09 21:38:06.152 I/DisplayManager( 7836): Choreographer implicitly registered for the refresh rate.
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): QUALCOMM build                   : 923a446bf8, I23d7d7df15
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): Build Date                       : 09/05/24
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): OpenGL ES Shader Compiler Version: EV031.35.01.12
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): Local Branch                     : 
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): Remote Branch                    : refs/tags/AU_LINUX_ANDROID_LA.UM.9.14.11.00.00.571.148
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): Remote Branch                    : NONE
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): Reconstruct Branch               : NOTHING
+12-09 21:38:06.168 I/AdrenoGLES-0( 7836): Build Config                     : S P 10.0.7 AArch64
+12-09 21:38:06.169 I/AdrenoGLES-0( 7836): Driver Path                      : /vendor/lib64/egl/libGLESv2_adreno.so
+12-09 21:38:06.171 D/DesktopExperienceFlags( 7836): Toggle override initialized to: false
+12-09 21:38:06.182 I/AdrenoGLES-0( 7836): PFP: 0x016dc094, ME: 0x00000000
+12-09 21:38:06.196 D/CompatChangeReporter( 7836): Compat change id reported: 377864165; UID 10498; state: ENABLED
+12-09 21:38:06.265 D/WindowOnBackDispatcher( 7836): setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@416d2d0
+12-09 21:38:06.512 D/VRI[MainActivity]( 7836): WindowInsets changed: 1080x2412 statusBars:[0,123,0,0] navigationBars:[0,0,0,68] mandatorySystemGestures:[0,157,0,90] 
+12-09 21:38:06.595 I/HWUI    ( 7836): Using FreeType backend (prop=Auto)
+12-09 21:38:06.871 I/Surface ( 7836): Creating surface for consumer unnamed-7836-0 with slotExpansion=1 for 64 slots
+12-09 21:38:06.872 I/Surface ( 7836): Creating surface for consumer VRI[MainActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-09 21:38:06.893 I/Gralloc4( 7836): Adding additional valid usage bits: 0x8202000
+12-09 21:38:07.005 I/HWUI    ( 7836): Davey! duration=732ms; Flags=1, FrameTimelineVsyncId=56629440, IntendedVsync=88577361756792, Vsync=88577368699228, InputEventId=0, HandleInputStart=88577368821521, AnimationStart=88577368826885, PerformTraversalsStart=88577368828708, DrawStart=88578029300218, FrameDeadline=88577370645680, FrameStartTime=88577368794333, FrameInterval=6942436, WorkloadTarget=8888888, AnimationTime=88577368699228, SyncQueued=88578072031208, SyncStart=88578072120114, IssueDrawCommandsStart=88578072328812, SwapBuffers=88578088414125, FrameCompleted=88578093907302, DequeueBufferDuration=14480, QueueBufferDuration=270937, GpuCompleted=88578093907302, SwapBuffersCompleted=88578093156833, DisplayPresentTime=0, CommandSubmissionCompleted=88578088414125, 
+12-09 21:38:07.012 I/Choreographer( 7836): Skipped 101 frames!  The application may be doing too much work on its main thread.
+12-09 21:38:07.047 I/HWUI    ( 7836): Davey! duration=730ms; Flags=0, FrameTimelineVsyncId=56629601, IntendedVsync=88577410388376, Vsync=88578111777220, InputEventId=0, HandleInputStart=88578117891572, AnimationStart=88578117892822, PerformTraversalsStart=88578134761104, DrawStart=88578134826572, FrameDeadline=88578106543896, FrameStartTime=88578117601937, FrameInterval=6944444, WorkloadTarget=8888888, AnimationTime=88578111777220, SyncQueued=88578137040583, SyncStart=88578137116208, IssueDrawCommandsStart=88578137207770, SwapBuffers=88578138901104, FrameCompleted=88578140659229, DequeueBufferDuration=13646, QueueBufferDuration=246458, GpuCompleted=88578140659229, SwapBuffersCompleted=88578139694020, DisplayPresentTime=0, CommandSubmissionCompleted=88578138901104, 
+12-09 21:38:07.050 D/InsetsController( 7836): hide(ime())
+12-09 21:38:07.050 I/ImeTracker( 7836): com.aistudio.truebit.kxmpzq:2a9718f5: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+
+============================================================

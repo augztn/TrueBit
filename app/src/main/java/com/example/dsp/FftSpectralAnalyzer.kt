@@ -104,14 +104,13 @@ class FftSpectralAnalyzer {
             refMidDb = sum / (refEndBin - refStartBin + 1)
         }
 
-        // Detect brick-wall spectral cutoff frequency where energy drops > 42 dB below midrange reference
-        val cutoffThresholdDb = (refMidDb - 42f).coerceIn(-94f, -62f)
+        // Detect sustained spectral cutoff frequency (energy > -88 dB or within 52 dB of midrange)
+        val cutoffThresholdDb = (refMidDb - 50f).coerceIn(-94f, -72f)
         var detectedCutoffBin = halfBins - 1
 
         // Scan downward from Nyquist to find sustained spectral energy
         val startScanBin = (halfBins - 2).coerceAtLeast(refEndBin)
         for (bin in startScanBin downTo refStartBin) {
-            // Check 3-bin moving average to avoid single-bin noise spikes
             val localAvg = (dbBins[bin] + dbBins[(bin - 1).coerceAtLeast(0)] + dbBins[(bin + 1).coerceAtMost(halfBins - 1)]) / 3f
             if (localAvg > cutoffThresholdDb) {
                 detectedCutoffBin = bin
@@ -121,26 +120,32 @@ class FftSpectralAnalyzer {
 
         val rawCutoffHz = (detectedCutoffBin * hzPerBin).toInt().coerceIn(8000, nyquistHz)
 
-        // Check ultrasonic energy (> 22,500 Hz) if sampleRateHz > 48,000 Hz
-        val hasUltrasonicEnergy = if (sampleRateHz > 48000) {
-            val ultraStartBin = (22500f / hzPerBin).toInt().coerceIn(1, halfBins - 2)
-            val ultraEndBin = (min(nyquistHz - 1000, 40000).toFloat() / hzPerBin).toInt().coerceIn(ultraStartBin + 1, halfBins - 1)
-            var ultraSum = 0f
-            for (b in ultraStartBin..ultraEndBin) ultraSum += dbBins[b]
-            val ultraAvgDb = ultraSum / (ultraEndBin - ultraStartBin + 1)
-            ultraAvgDb > (refMidDb - 48f).coerceAtLeast(-88f)
-        } else {
-            true
-        }
+        // Verify whether a detected cutoff is a TRUE artificial lossy brick-wall shelf (steep vertical
+        // drop >= 22 dB across ~1.2 kHz into a flat digital dead void <= -88 dB up to Nyquist),
+        // rather than a genuine 16-bit recording's natural gradual acoustic roll-off!
+        val brickWallShelf = detectBrickWallShelf(
+            dbBins = dbBins,
+            hzPerBin = hzPerBin,
+            nyquistHz = nyquistHz,
+            rawCutoffHz = rawCutoffHz
+        )
 
-        // Classify cutoff frequency against known lossy encoder brick-wall shelves
+        // Analyze ultrasonic band (> 20-25 kHz) for Hi-Res containers (> 48 kHz):
+        // Distinguish Genuine DSD noise shaping, Genuine Hi-Res PCM, Filtered DSD, and Upsampled PCM.
+        val ultrasonicProfile = analyzeUltrasonicBand(
+            dbBins = dbBins,
+            hzPerBin = hzPerBin,
+            nyquistHz = nyquistHz,
+            sampleRateHz = sampleRateHz
+        )
+        val hasUltrasonicEnergy = ultrasonicProfile.hasUltrasonicContent
+
+        // Classify profile strictly from frequency/spectral evidence (bit-depth is ignored for authenticity)
         val classification = classifySpectralProfile(
             cutoffHz = rawCutoffHz,
-            sampleRateHz = sampleRateHz,
-            hasUltrasonicEnergy = hasUltrasonicEnergy,
-            isZeroPadded = isZeroPadded,
-            containerBitDepth = containerBitDepth,
-            effectiveBitDepth = effectiveBitDepth
+            brickWallShelf = brickWallShelf,
+            ultrasonicProfile = ultrasonicProfile,
+            sampleRateHz = sampleRateHz
         )
 
         // Compute Dynamic Range (DR Crest factor in dB)
@@ -160,80 +165,282 @@ class FftSpectralAnalyzer {
             verdict = classification.third,
             transcodeProfile = classification.fourth,
             hasUltrasonicEnergy = hasUltrasonicEnergy,
-            effectiveSampleRateHz = if (sampleRateHz > 48000 && !hasUltrasonicEnergy) 44100 else sampleRateHz,
+            effectiveSampleRateHz = if (sampleRateHz > 48_000 && !hasUltrasonicEnergy) 44_100 else sampleRateHz,
             dynamicRangeDb = dynamicRangeDb,
             spectrumBinsDb = displaySpectrum
         )
     }
 
+    private data class BrickWallShelfCheck(
+        val isArtificialBrickWall: Boolean,
+        val cliffDropDb: Float,
+        val upperVoidAvgDb: Float,
+        val isSmoothAnalogRollOff: Boolean
+    )
+
+    private data class UltrasonicProfile(
+        val hasUltrasonicContent: Boolean,
+        val isDsdNoiseShaped: Boolean,
+        val isFilteredDsdCleanRollOff: Boolean,
+        val ultraAvgDb: Float
+    )
+
+    /**
+     * Evaluates >20 kHz spectral behavior on high-sample-rate (>48 kHz) files:
+     * - Rule D (Genuine DSD-derived): smooth continuous noise band starting ~20-25 kHz and rising upward
+     * - Rule F (Genuine Hi-Res PCM): meaningful musical energy above 20-22 kHz without DSD rising noise
+     * - Rule E (Filtered DSD / PCM-limited): clean gentle low-pass near ~20-22 kHz with subtle residual floor
+     * - Rule C (Fake Hi-Res / Upsampled PCM): abrupt hard cutoff at ~20-22 kHz into empty black void
+     */
+    private fun analyzeUltrasonicBand(
+        dbBins: FloatArray,
+        hzPerBin: Float,
+        nyquistHz: Int,
+        sampleRateHz: Int
+    ): UltrasonicProfile {
+        if (sampleRateHz <= 48_000) {
+            return UltrasonicProfile(
+                hasUltrasonicContent = true,
+                isDsdNoiseShaped = false,
+                isFilteredDsdCleanRollOff = false,
+                ultraAvgDb = -60f
+            )
+        }
+
+        val halfBins = dbBins.size
+        val lowStart = (22_000f / hzPerBin).toInt().coerceIn(1, halfBins - 6)
+        val lowEnd = (27_000f / hzPerBin).toInt().coerceIn(lowStart + 1, halfBins - 4)
+        val highStart = (30_000f / hzPerBin).toInt().coerceIn(lowEnd + 1, halfBins - 2)
+        val highEnd = (min(nyquistHz - 1000, 46_000).toFloat() / hzPerBin).toInt()
+            .coerceIn(highStart + 1, halfBins - 1)
+
+        var lowSum = 0f
+        for (b in lowStart..lowEnd) lowSum += dbBins[b]
+        val lowAvg = lowSum / (lowEnd - lowStart + 1)
+
+        var highSum = 0f
+        var highPeak = -110f
+        var jitterSum = 0f
+        var jitterCount = 0
+        for (b in highStart..highEnd) {
+            highSum += dbBins[b]
+            if (dbBins[b] > highPeak) highPeak = dbBins[b]
+            if (b > highStart) {
+                jitterSum += abs(dbBins[b] - dbBins[b - 1])
+                jitterCount++
+            }
+        }
+        val highAvg = highSum / (highEnd - highStart + 1)
+        val avgJitter = if (jitterCount > 0) jitterSum / jitterCount else 10f
+
+        var fullUltraSum = 0f
+        var fullUltraPeak = -110f
+        for (b in lowStart..highEnd) {
+            fullUltraSum += dbBins[b]
+            if (dbBins[b] > fullUltraPeak) fullUltraPeak = dbBins[b]
+        }
+        val fullUltraAvg = fullUltraSum / (highEnd - lowStart + 1)
+
+        // Rule D: DSD ultrasonic noise shaping rises smoothly upward above ~22-25 kHz
+        val isDsdNoiseShaped = sampleRateHz >= 88_200 &&
+            (highAvg - lowAvg) >= 5.5f &&
+            highAvg > -84f &&
+            avgJitter < 5.0f
+
+        // Rule F: Genuine Hi-Res PCM has real musical energy above 22 kHz without DSD rising slope
+        val hasMusicalUltrasonic = fullUltraAvg > -88f || fullUltraPeak > -78f
+
+        // Rule E: Filtered DSD / PCM-limited Hi-Res (clean filter transition, faint analog/dither floor
+        // around -94..-88 dB rather than completely dead -105 dB digital zeroed void)
+        val isFilteredDsdCleanRollOff = !isDsdNoiseShaped &&
+            !hasMusicalUltrasonic &&
+            lowAvg > -93f &&
+            highAvg <= -94f &&
+            (lowAvg - highAvg) in 4f..16f
+
+        return UltrasonicProfile(
+            hasUltrasonicContent = isDsdNoiseShaped || hasMusicalUltrasonic,
+            isDsdNoiseShaped = isDsdNoiseShaped,
+            isFilteredDsdCleanRollOff = isFilteredDsdCleanRollOff,
+            ultraAvgDb = fullUltraAvg
+        )
+    }
+
+    /**
+     * Distinguishes a real lossy transcode (MP3/AAC brick-wall low-pass filter) from natural lossless
+     * music AND vintage/old analog recordings (Rule G: smooth 10-14 kHz tape/analog roll-off without
+     * digital cliff or blocky artifacts must NOT be misclassified as lossy).
+     */
+    private fun detectBrickWallShelf(
+        dbBins: FloatArray,
+        hzPerBin: Float,
+        nyquistHz: Int,
+        rawCutoffHz: Int
+    ): BrickWallShelfCheck {
+        // Above 20.6 kHz is full CD bandwidth (human hearing caps at 20 kHz, CD Nyquist is 22.05 kHz)
+        if (rawCutoffHz >= 20_600 || nyquistHz < 21_500) {
+            return BrickWallShelfCheck(
+                isArtificialBrickWall = false,
+                cliffDropDb = 0f,
+                upperVoidAvgDb = -60f,
+                isSmoothAnalogRollOff = false
+            )
+        }
+
+        val belowStartBin = ((rawCutoffHz - 2200f) / hzPerBin).toInt().coerceIn(1, dbBins.lastIndex - 2)
+        val belowEndBin = ((rawCutoffHz - 250f) / hzPerBin).toInt().coerceIn(belowStartBin + 1, dbBins.lastIndex - 1)
+
+        val aboveStartBin = ((rawCutoffHz + 700f) / hzPerBin).toInt().coerceIn(belowEndBin + 1, dbBins.lastIndex)
+        val aboveEndBin = ((min(nyquistHz - 400, 21_800)).toFloat() / hzPerBin).toInt().coerceIn(aboveStartBin, dbBins.lastIndex)
+
+        if (aboveEndBin - aboveStartBin < 8) {
+            return BrickWallShelfCheck(
+                isArtificialBrickWall = false,
+                cliffDropDb = 0f,
+                upperVoidAvgDb = -60f,
+                isSmoothAnalogRollOff = false
+            )
+        }
+
+        var belowSum = 0f
+        for (b in belowStartBin..belowEndBin) belowSum += dbBins[b]
+        val belowAvgDb = belowSum / (belowEndBin - belowStartBin + 1)
+
+        var aboveSum = 0f
+        var abovePeakDb = -110f
+        for (b in aboveStartBin..aboveEndBin) {
+            aboveSum += dbBins[b]
+            if (dbBins[b] > abovePeakDb) abovePeakDb = dbBins[b]
+        }
+        val aboveAvgDb = aboveSum / (aboveEndBin - aboveStartBin + 1)
+
+        val cliffDropDb = belowAvgDb - aboveAvgDb
+
+        // Measure narrow transition steepness right across the cutoff edge (~800 Hz span)
+        val edgeLeftBin = ((rawCutoffHz - 400f) / hzPerBin).toInt().coerceIn(1, dbBins.lastIndex - 2)
+        val edgeRightBin = ((rawCutoffHz + 400f) / hzPerBin).toInt().coerceIn(edgeLeftBin + 1, dbBins.lastIndex)
+        val narrowEdgeDropDb = dbBins[edgeLeftBin] - dbBins[edgeRightBin]
+
+        // Require BOTH a sharp cliff drop (>= 22 dB overall + sharp edge >= 14 dB) AND an unmistakably
+        // dead digital void above the shelf. Smooth analog tape roll-offs (Rule G) stay TRUE_LOSSLESS!
+        val isDeadDigitalVoid = aboveAvgDb <= -88f && abovePeakDb <= -80f
+        val isSharpBrickWall = cliffDropDb >= 22f && narrowEdgeDropDb >= 14f && isDeadDigitalVoid
+        val isSmoothAnalogRollOff = !isSharpBrickWall && rawCutoffHz in 9_500..15_500
+
+        return BrickWallShelfCheck(
+            isArtificialBrickWall = isSharpBrickWall,
+            cliffDropDb = cliffDropDb,
+            upperVoidAvgDb = aboveAvgDb,
+            isSmoothAnalogRollOff = isSmoothAnalogRollOff
+        )
+    }
+
+    /**
+     * Classifies strictly by frequency/spectral evidence (Rules A-G).
+     * Bit depth (16/24/32-bit float) is intentionally ignored for authenticity.
+     */
     private fun classifySpectralProfile(
         cutoffHz: Int,
-        sampleRateHz: Int,
-        hasUltrasonicEnergy: Boolean,
-        isZeroPadded: Boolean,
-        containerBitDepth: Int,
-        effectiveBitDepth: Int
+        brickWallShelf: BrickWallShelfCheck,
+        ultrasonicProfile: UltrasonicProfile,
+        sampleRateHz: Int
     ): Quadruple<Int, Int, AuthenticityVerdict, String> {
         val nyquist = sampleRateHz / 2
 
-        // 1. Check for lossy transcode brick-wall cutoffs
-        if (cutoffHz <= 16_600) {
-            return Quadruple(
-                16_000,
-                18,
-                AuthenticityVerdict.FAKE_TRANSCODE,
-                "Fake Lossless (128 kbps MP3 Transcode)"
-            )
-        }
-        if (cutoffHz in 16_601..19_800) {
-            return Quadruple(
-                19_500,
-                34,
-                AuthenticityVerdict.FAKE_TRANSCODE,
-                "Fake Lossless (256 kbps / V0 Transcode)"
-            )
-        }
-        if (cutoffHz in 19_801..20_850) {
+        // Rule A: Lossy (MP3/AAC) transcoded to lossless — sharp brick-wall shelf into digital void
+        if (brickWallShelf.isArtificialBrickWall) {
+            if (cutoffHz <= 14_500) {
+                return Quadruple(
+                    cutoffHz.coerceIn(11_500, 14_500),
+                    18,
+                    AuthenticityVerdict.FAKE_TRANSCODE,
+                    "Lossy Transcode (Low-Bitrate MP3 ~12-14 kHz Cutoff)"
+                )
+            }
+            if (cutoffHz <= 17_000) {
+                return Quadruple(
+                    16_000,
+                    28,
+                    AuthenticityVerdict.FAKE_TRANSCODE,
+                    "Lossy Transcode (Typical High-Bitrate MP3 ~16 kHz Cutoff)"
+                )
+            }
+            if (cutoffHz <= 19_800) {
+                return Quadruple(
+                    19_500,
+                    38,
+                    AuthenticityVerdict.FAKE_TRANSCODE,
+                    "Lossy Transcode (256 kbps / V0 MP3 Cutoff)"
+                )
+            }
             return Quadruple(
                 20_500,
-                46,
+                48,
                 AuthenticityVerdict.FAKE_TRANSCODE,
-                "Fake Lossless (320 kbps MP3 / AAC Transcode)"
+                "Lossy Transcode (320 kbps MP3 / AAC Cutoff)"
             )
         }
 
-        // 2. Check for empty ultrasonic upsampling (e.g. 44.1kHz resampled to 96kHz/192kHz)
-        if (sampleRateHz > 48_000 && (!hasUltrasonicEnergy || cutoffHz <= 22_400)) {
+        // Rule G: Vintage / Old Analog-Era Recording (smooth 10-14 kHz roll-off, zero lossy artifacts)
+        if (brickWallShelf.isSmoothAnalogRollOff && sampleRateHz <= 48_000) {
             return Quadruple(
-                22_050,
+                cutoffHz,
+                94,
+                AuthenticityVerdict.TRUE_LOSSLESS,
+                "Vintage / Analog-Era Master (Smooth Natural Roll-Off)"
+            )
+        }
+
+        // High-Sample-Rate Containers (> 48 kHz): Rules D, F, E, C
+        if (sampleRateHz > 48_000) {
+            // Rule D (Rank #1): Authentic DSD-derived audio with rising ultrasonic noise shaping
+            if (ultrasonicProfile.isDsdNoiseShaped) {
+                return Quadruple(
+                    nyquist,
+                    100,
+                    AuthenticityVerdict.TRUE_LOSSLESS,
+                    "Authentic DSD-Derived Audio (Ultrasonic Noise Shaping)"
+                )
+            }
+            // Rule F (Rank #2): Genuine Hi-Res PCM with real energy above 20-22 kHz
+            if (ultrasonicProfile.hasUltrasonicContent) {
+                val verifiedCutoff = max(cutoffHz, 24_000).coerceAtMost(nyquist)
+                return Quadruple(
+                    verifiedCutoff,
+                    99,
+                    AuthenticityVerdict.TRUE_LOSSLESS,
+                    "Genuine Hi-Res PCM (Extended Ultrasonic Bandwidth)"
+                )
+            }
+            // Rule E (Rank #4): Filtered DSD / PCM-limited Hi-Res (clean ~20 kHz filter, not lossy)
+            if (ultrasonicProfile.isFilteredDsdCleanRollOff) {
+                return Quadruple(
+                    cutoffHz.coerceIn(19_800, 22_050),
+                    86,
+                    AuthenticityVerdict.TRUE_LOSSLESS,
+                    "Filtered DSD / PCM-Limited Hi-Res (~20 kHz Low-Pass)"
+                )
+            }
+            // Rule C (Rank #5): Fake Hi-Res (Upsampled PCM) — hard cutoff ~20-22 kHz, empty above
+            return Quadruple(
+                min(cutoffHz, 22_050),
                 68,
                 AuthenticityVerdict.UPSAMPLED,
-                "Upsampled 44.1 kHz Source (Empty >22.05 kHz)"
+                "Fake Hi-Res (Upsampled PCM · Empty >22 kHz)"
             )
         }
 
-        // 3. Check for zero-padded bit depth container inflation (e.g. 16-bit padded to 24-bit)
-        if (isZeroPadded && effectiveBitDepth < containerBitDepth) {
-            return Quadruple(
-                min(cutoffHz, nyquist),
-                74,
-                AuthenticityVerdict.UPSAMPLED,
-                "${effectiveBitDepth}-bit Master Padded to ${containerBitDepth}-bit Container"
-            )
-        }
-
-        // 4. Genuine full-bandwidth lossless master
-        val verifiedCutoff = max(cutoffHz, (nyquist * 0.96f).toInt())
-        val score = when {
-            effectiveBitDepth >= 24 && sampleRateHz >= 96_000 && hasUltrasonicEnergy -> 100
-            effectiveBitDepth >= 24 -> 98
-            else -> 96
-        }
+        // Rule B (Rank #3): Genuine CD-Quality PCM (44.1 / 48 kHz) extending naturally to ~20-22 kHz
+        val verifiedCutoff = max(cutoffHz, (nyquist * 0.94f).toInt()).coerceAtMost(nyquist)
         return Quadruple(
             verifiedCutoff,
-            score,
+            97,
             AuthenticityVerdict.TRUE_LOSSLESS,
-            "Verified Studio Master PCM"
+            if (sampleRateHz >= 48_000) {
+                "Genuine Studio PCM Source (48 kHz Clean Bandwidth)"
+            } else {
+                "Genuine CD-Quality Source (44.1 kHz Full Bandwidth)"
+            }
         )
     }
 

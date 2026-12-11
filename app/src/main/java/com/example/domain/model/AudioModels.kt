@@ -36,6 +36,12 @@ enum class DuplicateFilter(val label: String) {
     EXACT_COPIES("Exact Copies")
 }
 
+enum class DuplicateSensitivity(val label: String) {
+    STRICT("Strict"),
+    BALANCED("Balanced"),
+    BROAD("Broad")
+}
+
 enum class MediaCategoryType(val label: String) {
     ALL("All Categories"),
     ALBUM("Albums"),
@@ -123,11 +129,33 @@ data class AudioTrack(
             }
         }
 
+    val formatTierLabel: String
+        get() = when (codec) {
+            AudioCodec.WAV, AudioCodec.AIFF -> "Uncompressed PCM"
+            AudioCodec.FLAC, AudioCodec.ALAC, AudioCodec.APE, AudioCodec.WAVPACK -> "Lossless Compressed"
+        }
+
+    val bitDepthStandardSummary: String
+        get() = when {
+            isZeroPadded && containerBitDepth > 16 ->
+                "${effectiveBitDepth}-bit effective (padded to ${containerBitDepth}-bit)"
+            isFloatingPoint || effectiveBitDepth >= 32 ->
+                "32-bit Float · Production (~1,528 dB)"
+            effectiveBitDepth >= 24 ->
+                "24-bit Hi-Res · Studio (~144 dB)"
+            else ->
+                "16-bit CD Standard (~96 dB)"
+        }
+
     val comparisonPillText: String
         get() {
             val khz = if (sampleRateHz % 1000 == 0) "${sampleRateHz / 1000}kHz" else String.format("%.1fkHz", sampleRateHz / 1000f)
             val status = when (verdict) {
-                AuthenticityVerdict.TRUE_LOSSLESS -> if (isZeroPadded) "${effectiveBitDepth}-bit Padded" else "True Lossless"
+                AuthenticityVerdict.TRUE_LOSSLESS -> when {
+                    isZeroPadded -> "${effectiveBitDepth}-bit Padded"
+                    effectiveBitDepth >= 24 -> "Hi-Res Lossless"
+                    else -> "CD Lossless"
+                }
                 AuthenticityVerdict.UPSAMPLED -> if (isZeroPadded) "${effectiveBitDepth}-bit Padded" else "Upsampled"
                 AuthenticityVerdict.FAKE_TRANSCODE -> transcodeProfile
             }
@@ -203,9 +231,23 @@ data class TrashEntry(
     val isPermanentlyDeleted: Boolean = false
 )
 
+enum class ScanSessionStatus(val label: String) {
+    IDLE("Idle"),
+    DISCOVERING("Discovering files"),
+    SCANNING("Scanning"),
+    PAUSED("Scan Paused"),
+    INTERRUPTED_USB_DISCONNECTED("USB / Storage Disconnected"),
+    INTERRUPTED_APP_STOPPED("Scan Interrupted"),
+    COMPLETED("Audit Complete")
+}
+
 data class ScanProgressState(
     val isScanning: Boolean = false,
     val isDeepSpectralScan: Boolean = true,
+    val sessionStatus: ScanSessionStatus = ScanSessionStatus.IDLE,
+    val hasResumableSession: Boolean = false,
+    val interruptionReason: String? = null,
+    val pendingRemainingCount: Int = 0,
     val currentFileName: String = "",
     val currentStage: String = "Idle",
     val processedCount: Int = 0,
